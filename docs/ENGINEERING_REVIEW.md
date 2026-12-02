@@ -5,6 +5,12 @@
 **Scope:** One-offering Python CLI, in-memory repository, tests, and handoff
 documentation. This is an engineering review, not production approval.
 
+This review covers only the original assessment implementation. The separately
+approved FastAPI/PostgreSQL extension is described in
+[PRODUCTION_ARCHITECTURE.md](./PRODUCTION_ARCHITECTURE.md); its readiness and
+unresolved deployment gates are tracked in
+[PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md).
+
 ## Pass 1 — Requirements
 
 - The implementation matches the bounded one-offering workflow and maps

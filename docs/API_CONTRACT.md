@@ -1,119 +1,101 @@
-# Service and CLI Contract
+# Service and API Contract
 
-## Scope and transport
+The CLI contract preserves the original assessment behavior. The user-approved
+production extension adds an authenticated REST API backed by PostgreSQL; see
+[PRODUCTION_EXTENSION.md](./PRODUCTION_EXTENSION.md) for the scope decision.
+Both transports call the same enrollment/drop services and retain the one
+offering FIFO policy: ineligible waiters are skipped and retained.
 
-This contract follows the assignment's bounded service/CLI scope. It defines
-transport-neutral operations and the minimal CLI boundary; **it does not define
-HTTP endpoints, gRPC services, HTTP status codes, or an OpenAPI document**.
-Adding a network API or generated OpenAPI snapshot would introduce a new public
-transport not required by the assignment.
+## CLI contract
 
-The service operates on one offering. It uses the starter's existing model and
-eligibility source when present. In the no-starter fallback, capacity and
-eligibility are supplied to the service; state is process-local and in-memory.
-
-Start the stateful CLI session with:
+Start a process-local demonstration session:
 
 ```sh
 course-registration --capacity 2
 ```
 
-The CLI accepts one command per prompt:
-
 | Command | Behavior |
 |---|---|
-| `enroll <learner-id> <eligible\|ineligible>` | Enrolls an eligible learner or queues them when full; ineligible learners receive a prerequisite error. |
-| `drop <learner-id>` | Drops an enrolled learner and synchronously promotes the earliest eligible waiter. |
-| `list [enrolled\|waitlisted]` | Reads the first page of up to 50 current registrations, optionally filtered by state; the CLI has no pagination option. |
-| `help` | Prints supported commands. |
-| `quit` / `exit` | Ends the process and discards in-memory state. |
+| `enroll <learner-id> <eligible\|ineligible>` | Enrolls an eligible learner or queues them when full. |
+| `drop <learner-id>` | Drops an enrollment and synchronously attempts FIFO promotion. |
+| `list [enrolled\|waitlisted]` | Shows the first page of up to 50 records. |
+| `help`, `quit`, `exit` | Prints help or exits. |
 
-Commands and state exist only for the lifetime of this process. Starting a new
-CLI process starts a fresh offering state. Each command line is limited to 1,024
-characters; learner identifiers are separately limited to 64 valid ASCII
-characters.
+State is lost when the process exits. Learner IDs are limited to 1-64 ASCII
+characters; CLI command lines are limited to 1,024 characters.
 
-## Service operations
+## HTTP API
 
-### Enroll
+Production mode requires PostgreSQL, OIDC configuration, and an installed
+trusted prerequisite-provider adapter. The API does not accept a learner ID or
+eligibility value from the self-service request body. The authenticated OIDC
+`sub` identifies the learner.
 
-- **Service operation:** `EnrollmentService.enroll(learner_id, eligible)`.
-- **Inputs:** `learner_id` is a string of 1-64 characters; it starts with an
-  ASCII letter or digit and contains only letters, digits, `.`, `_`, `:`, or
-  `-`. `eligible` is a boolean supplied by the no-starter fallback; an existing
-  prerequisite source remains authoritative when present.
-- **Behavior:** A valid, eligible learner is enrolled if a seat is available or
-  added once to the end of the FIFO waitlist if full. Ineligible learners are
-  neither enrolled nor waitlisted.
-- **Result:** `EnrollmentResult`, with `learner_id` and an `outcome` of
-  `ENROLLED`, `WAITLISTED`, `ALREADY_ENROLLED`, or `ALREADY_WAITLISTED`.
-- **Duplicate behavior:** Returns existing active state without mutation or
-  waitlist position change.
+| Method and path | Authorization | Success behavior |
+|---|---|---|
+| `GET /health/live` | None | `200 {"status":"alive"}`; checks process only. |
+| `GET /health/ready` | None | `200` when required dependencies are ready, otherwise `503`. |
+| `GET /metrics` | Network policy | Prometheus text format; deployment must restrict access. |
+| `POST /v1/registrations` | Valid OIDC bearer token | `201` enrolled, `202` waitlisted, `200` existing active state. |
+| `DELETE /v1/registrations/me` | Valid OIDC bearer token | `200` with drop and promotion outcome; only drops the caller's enrollment. |
+| `POST /v1/registrations/promote` | `course-registration:admin` scope | Retries promotion into currently open seats after dependency recovery. |
+| `GET /v1/registrations` | `course-registration:admin` scope | `200` with bounded pagination (`offset`, `limit` up to 100). |
 
-The CLI command maps to this operation and emits the result as compact JSON:
+Enrollment and drop are idempotent for a learner's current active state.
+Capacity checks, uniqueness, drop, and promotion are serialized inside a
+PostgreSQL transaction that locks the configured offering row. Waitlisted
+learners are checked again by the trusted prerequisite provider at promotion.
 
-```json
-{"learner_id":"learner-17","outcome":"WAITLISTED"}
+### Example requests
+
+```sh
+curl -i http://localhost:8000/health/live
+curl -i http://localhost:8000/health/ready
+curl -i -H 'Authorization: Bearer <OIDC_ACCESS_TOKEN>' \
+  -X POST http://localhost:8000/v1/registrations
+curl -i -H 'Authorization: Bearer <OIDC_ACCESS_TOKEN>' \
+  -X DELETE http://localhost:8000/v1/registrations/me
+curl -i -H 'Authorization: Bearer <ADMIN_OIDC_ACCESS_TOKEN>' \
+  'http://localhost:8000/v1/registrations?offset=0&limit=50'
 ```
 
-### Drop
+Replace placeholders with tokens from the configured identity provider. Never
+put real bearer tokens in committed files, shell history, or logs. `/metrics`
+must not be exposed publicly.
 
-- **Service operation:** `DropPromotionService.drop(learner_id)`.
-- **Input:** `learner_id`, validated by the same rule as enrollment.
-- **Behavior:** Drops only a currently enrolled learner. A valid drop opens one
-  seat and synchronously promotes the earliest eligible waitlisted learner,
-  skipping but retaining ineligible entries. If no eligible learner exists, the
-  seat remains open.
-- **Result:** `DropResult`, with `learner_id`, `dropped: true`, and
-  `promotion` equal to `PROMOTED` or `NO_ELIGIBLE_WAITER`.
-- **Failure behavior:** A learner not currently enrolled produces `NOT_ENROLLED`
-  and does not mutate state.
+### HTTP error responses
 
-The CLI maps the operation result to compact JSON:
-```json
-{"learner_id":"learner-17","dropped":true,"promotion":"PROMOTED"}
-```
-
-## Error catalogue
-
-All service-boundary errors use the stable machine-readable `ErrorCode` enum.
-Messages are safe for callers and must not contain exception details, stack
-traces, SQL, file paths, or secrets.
-
-| Code | Meaning | CLI exit code |
-|---|---|---:|
-| `VALIDATION_FAILED` | Input is syntactically invalid or required data is absent. | 2 |
-| `PREREQUISITE_NOT_MET` | Learner does not satisfy the prerequisite rule. | 3 |
-| `RESOURCE_NOT_FOUND` | Requested offering or resource does not exist. | 3 |
-| `CONFLICT` | Operation conflicts with current offering state. | 3 |
-| `ALREADY_ENROLLED` | Learner is already enrolled; no mutation occurred. | 3 |
-| `ALREADY_WAITLISTED` | Learner is already waitlisted; queue position is unchanged. | 3 |
-| `NOT_ENROLLED` | Drop requested for a learner who is not enrolled. | 3 |
-| `RATE_LIMITED` | Reserved for an existing caller boundary that already enforces limits; no rate limiter is added by this feature. | 3 |
-| `INTERNAL_ERROR` | Unexpected failure; details are logged locally and omitted from the caller response. | 1 |
-
-`ErrorResponse` serializes as the following compact JSON envelope on CLI stderr:
+Application/domain errors use a sanitized envelope:
 
 ```json
 {"error":{"code":"VALIDATION_FAILED","message":"Request validation failed."}}
 ```
 
-Domain failures must use the defined `DomainError` hierarchy. At the CLI
-exception boundary, domain errors map to their stable code and a code-specific
-safe message. Unexpected exceptions return only the generic `INTERNAL_ERROR`
-envelope; the internal logger records only the exception type, not its message
-or traceback. No SQL, raw learner ID, or secret is written to caller-facing
-errors or application logs.
+| Status | Meaning |
+|---:|---|
+| `400` | Invalid request or query parameter. |
+| `401` | Missing or invalid OIDC bearer token. |
+| `403` | Prerequisite failure or insufficient administrative scope. |
+| `404` | No current enrollment to drop, or requested resource absent. |
+| `409` | Conflicting active state or capacity operation. |
+| `429` | Reserved error code; rate limiting must be supplied by the deployment edge and is not implemented in-process. |
+| `500` | Unexpected failure, returned without internal exception details. |
+| `503` | Database, identity configuration, or prerequisite dependency unavailable. A failed prerequisite check does not create an enrollment. |
 
-## Versioning and compatibility
+If a prerequisite outage occurs during drop-time promotion, the drop still
+commits, the seat remains open, and the response reports
+`ELIGIBILITY_CHECK_UNAVAILABLE`. It does not claim promotion succeeded. Once
+the provider recovers, an admin can call `POST /v1/registrations/promote`; a
+new enrollment also fills existing eligible waiters before admitting a newer
+learner into an open seat.
 
-The current service contract is version `0.1.0`, matching the package version.
-There is no network protocol version or HTTP compatibility promise. Changes to error-code meanings, service inputs, or outcomes require updating
-this document and the corresponding unit tests.
+## Service outcomes
 
-## OpenAPI / schema snapshot
+Enrollment results are `ENROLLED`, `WAITLISTED`, `ALREADY_ENROLLED`, or
+`ALREADY_WAITLISTED`. A drop result contains `dropped: true` and a promotion
+outcome: `PROMOTED`, `NO_ELIGIBLE_WAITER`, or
+`ELIGIBILITY_CHECK_UNAVAILABLE`.
 
-Not applicable: this deliverable exposes no HTTP API. Typed application result
-objects and the CLI's explicit JSON mapping form the current contract. If a
-future approved scope introduces HTTP, define the protocol and schema-generation
-tool in a separate architecture decision before adding OpenAPI artifacts.
+The CLI uses compact JSON on stdout and a stable sanitized error envelope on
+stderr. Unexpected CLI failures return only `INTERNAL_ERROR`; application logs
+omit exception text and learner identifiers.

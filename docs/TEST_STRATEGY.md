@@ -3,11 +3,13 @@
 ## Test layers
 
 - **Unit:** domain validation, error mapping, repository invariants, services,
-  and architecture import rules.
-- **Integration:** CLI entry point, full registration journey, repository
-  sharing, concurrent claims, and burst consistency.
-- **External dependencies:** none. No database, cache, HTTP server, Testcontainers,
-  or dependency-outage integration test is used.
+  configuration, authentication, prerequisite-provider loading, SQL repository
+  behavior, and architecture import rules.
+- **Integration:** CLI and API journeys, error handling, repository sharing,
+  concurrent claims, and burst consistency.
+- **PostgreSQL:** optional row-lock/concurrency tests use `TEST_DATABASE_URL`.
+  The CI integration tier provisions PostgreSQL; these tests were skipped in
+  this local run because no PostgreSQL service was available.
 
 ## Functional requirement coverage
 
@@ -22,6 +24,7 @@
 | FR-7: reject invalid/repeated drops safely | Errors preserve state; CLI input and repeated-drop behavior are checked. | `TestDropPromotionService`, `TestLearnerIdValidation`, `TestCliCommandDispatchIntegration` |
 | FR-8: maintain offering invariants | Capacity, uniqueness, rollback, and record/count consistency are exercised serially and concurrently. | `TestInMemoryOfferingRepository`, `ConcurrencyIT`, `BurstBehaviourIT`, `TestRegistrationEntities` |
 | FR-9: return actionable results | Stable error codes and enrollment/drop/promotion outcomes are asserted. | `TestEnrollmentService`, `TestDropPromotionService`, `TestDomainErrorCatalogue`, `TestCliErrorHandler` |
+| Production API and persistence | Authentication, readiness, sanitized failures, SQL persistence, and optional PostgreSQL locking behavior have focused coverage. | `ProductionApiIntegrationTest`, `SqlAlchemyOfferingRepositoryTest`, `PostgresConcurrencyIntegrationTest` |
 
 `ArchitectureRulesTest` checks controller/service/domain import boundaries. The
 test suite also includes CLI help/version, error sanitization, and deterministic
@@ -39,9 +42,13 @@ coverage json -o coverage.json
 python scripts/check_coverage.py coverage.json
 ```
 
-Verified on 2026-12-02: **46 unit tests** and **14 integration tests** passed;
-statement/line coverage was **96.0%** and branch coverage **85.1%**. The project
-threshold is greater than 80% for both.
+Verified on 2026-12-02: **67 unit tests** passed; **31 integration tests** were
+discovered, with **29 passing** and **2 PostgreSQL concurrency tests skipped**
+locally. Statement/line coverage was **96.4%** and branch coverage **86.6%**.
+The project threshold is greater than 80% for both. Ruff lint/format, mypy,
+`pip check`, Bandit, and pip-audit also passed. pip-audit reports the project
+distribution itself as editable and therefore skipped; all scanned
+dependencies had no known vulnerabilities.
 
 ## Local performance baseline
 
@@ -61,13 +68,18 @@ the result.
 
 ## Known gaps
 
-- The in-memory store is not durable and cannot coordinate multiple processes.
-- There is no network API, authentication boundary, health endpoint, rate
-  limiter, cache, async worker, or outage surface to exercise.
+- The original CLI's in-memory store is not durable and cannot coordinate
+  multiple processes.
+- PostgreSQL row-lock concurrency tests have not run locally; rely on the CI
+  PostgreSQL integration tier only after observing a successful workflow.
+- No real OIDC issuer or prerequisite-system adapter is configured in this
+  workspace; provider integration and operational failure behavior need
+  environment-specific verification.
+- Docker is unavailable locally, so the container image has not been built.
 - The CLI `list` command displays at most 50 records and has no pagination
   controls.
-- Gitleaks is configured in CI but was not run locally; verify the target
-  workflow before sign-off.
+- Gitleaks is configured in CI with full history but was not run locally; the
+  workflow fix still requires a successful remote scan before sign-off.
 - The local performance baseline is not automatically repeated in CI.
 - Production readiness Gate G-9 requires human review and is not signed off by
   these tests or measurements.

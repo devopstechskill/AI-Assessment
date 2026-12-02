@@ -99,3 +99,48 @@ Python compilation and 46 unit / 14 integration tests passed; the recorded
 coverage is 96.0% statement/line and 85.1% branch. The local benchmark on Python
 3.14.7 / Darwin arm64 measured 0.054 ms enrollment p95, 1.151 ms drop p95 with
 1,000 ineligible waiters, and 1,808.4 sequential operations/second.
+
+## Approved production-service extension
+
+**Prompt/request summary:** The user asked to improve production readiness,
+approved expanding beyond the original CLI assessment, chose recommended
+defaults, and approved a provider-neutral boundary using FastAPI/PostgreSQL,
+OIDC JWT validation, and a fail-closed prerequisite provider.
+
+**AI contribution:** Inspected the existing interfaces and tests, then added
+the API, authentication/configuration boundary, SQLAlchemy repository,
+PostgreSQL locking and constraints, Alembic migration, container files,
+focused tests, and production architecture/operations documentation. A later
+review identified that a prerequisite outage could leave an open seat while a
+new enrollment bypassed earlier waiters; the service was edited so new
+enrollment processes earlier eligible waiters first, and an admin-scoped
+promotion retry was added for provider recovery.
+
+**Disposition:**
+
+- **Accepted:** Provider-neutral API/persistence/identity defaults; production
+  configuration fails closed when required providers are missing; database
+  transitions use offering-row locking and persisted constraints.
+- **Edited:** The repository provides interfaces and tests rather than
+  claiming integration with a real OIDC issuer or prerequisite system.
+  Production readiness is explicitly blocked until those dependencies,
+  deployment controls, recovery procedures, and human review exist.
+- **Rejected:** Claiming production deployment, successful PostgreSQL
+  concurrency verification, successful Gitleaks rerun, or container-build
+  verification without evidence.
+
+**Files and decisions informed:** `course_registration/api.py`,
+`course_registration/auth.py`, `course_registration/config.py`,
+`course_registration/prerequisites.py`, `course_registration/sql_repository.py`,
+`migrations/`, `tests/integration/test_production_api.py`,
+`tests/integration/test_postgres_concurrency.py`,
+`docs/PRODUCTION_ARCHITECTURE.md`, and
+`docs/PRODUCTION_READINESS.md`.
+
+**Independent verification:** 67 unit tests passed; 29 of 31 integration tests
+passed, with 2 PostgreSQL concurrency tests skipped locally. Statement/line
+coverage was 96.4% and branch coverage 86.6%. Ruff lint/format, mypy,
+`pip check`, Bandit, and pip-audit passed. A live local API check returned 200
+for liveness and metrics and the expected 503 readiness response while identity
+and prerequisite providers were unconfigured. Workflow YAML parsed; Docker,
+PostgreSQL execution, and the remote Gitleaks rerun remain unverified.

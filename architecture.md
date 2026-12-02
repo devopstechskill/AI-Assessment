@@ -1,5 +1,12 @@
 # Single-Offering Course Registration Architecture
 
+> This document records the original assessment's CLI/in-memory fallback
+> architecture. The subsequently approved production API/PostgreSQL extension
+> has its own current design in
+> [docs/PRODUCTION_ARCHITECTURE.md](docs/PRODUCTION_ARCHITECTURE.md); that
+> extension supersedes the fallback technology decisions where they conflict,
+> while the original assignment requirements remain unchanged.
+
 ## 1. Scope and architecture position
 
 This design covers enrollment, drop, prerequisite checks, and FIFO waitlist

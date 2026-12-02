@@ -13,6 +13,7 @@ class EnrollmentOutcome(StrEnum):
 class PromotionOutcome(StrEnum):
     PROMOTED = "PROMOTED"
     NO_ELIGIBLE_WAITER = "NO_ELIGIBLE_WAITER"
+    ELIGIBILITY_CHECK_UNAVAILABLE = "ELIGIBILITY_CHECK_UNAVAILABLE"
 
 
 @dataclass(frozen=True)
