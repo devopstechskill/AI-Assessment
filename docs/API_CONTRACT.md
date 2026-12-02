@@ -24,7 +24,7 @@ The CLI accepts one command per prompt:
 |---|---|
 | `enroll <learner-id> <eligible\|ineligible>` | Enrolls an eligible learner or queues them when full; ineligible learners receive a prerequisite error. |
 | `drop <learner-id>` | Drops an enrolled learner and synchronously promotes the earliest eligible waiter. |
-| `list [enrolled\|waitlisted]` | Reads the current in-memory registrations, optionally filtered by state. |
+| `list [enrolled\|waitlisted]` | Reads the first page of up to 50 current registrations, optionally filtered by state; the CLI has no pagination option. |
 | `help` | Prints supported commands. |
 | `quit` / `exit` | Ends the process and discards in-memory state. |
 

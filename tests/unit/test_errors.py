@@ -143,6 +143,11 @@ class TestCliErrorHandler(BaseTestCase):
                 stream=output,
             )
 
-        self.assertIn("RuntimeError", captured.output[0])
-        self.assertNotIn("learner PII", captured.output[0])
-        self.assertNotIn("database secret", captured.output[0])
+        log_entry = json.loads(captured.records[0].getMessage())
+        self.assertEqual(
+            log_entry,
+            {
+                "event": "unhandled_error",
+                "exception_type": "RuntimeError",
+            },
+        )

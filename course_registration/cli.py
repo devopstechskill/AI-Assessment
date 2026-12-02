@@ -63,6 +63,8 @@ def run_cli_session(
             line = read_line("registration> ")
         except EOFError:
             return 0
+        except KeyboardInterrupt:
+            return 130
         if line.strip().lower() in {"quit", "exit"}:
             return 0
 
@@ -75,7 +77,10 @@ def run_cli_session(
                 out,
             )
 
-        run_with_error_handling(dispatch_command, stream=err)
+        try:
+            run_with_error_handling(dispatch_command, stream=err)
+        except KeyboardInterrupt:
+            return 130
 
 
 def _dispatch(

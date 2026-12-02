@@ -147,7 +147,7 @@ conventions take precedence.
 | Concurrency | Preserve existing transaction/locking pattern; fallback serializes state transitions with a process-local lock where concurrent calls are supported. | Prevents over-capacity enrollment and duplicate state while matching the repository. | Optimistic uncoordinated read/write or distributed lock infrastructure. |
 | Testing | Existing test framework and conventions; fallback uses Python's `unittest`. | Built into Python and supports focused tests without external services or dependencies. | Adding a third-party test framework for this small slice. |
 | Build and quality tooling | `pyproject.toml` with setuptools packaging; optional development tools: Ruff, mypy, Bandit, coverage.py, pip-audit, pre-commit, and Gitleaks in CI. | Keeps runtime dependencies empty while providing repeatable lint, formatting, strict typing, coverage, and security checks. | Web/ORM/DB/cache/Testcontainers dependencies and added runtime libraries; all are unnecessary for this slice. |
-| Observability | Existing structured logging/error conventions; no new telemetry service. | Makes failures explicit without expanding the deployment footprint. | New monitoring stack or logging of learner-sensitive data. |
+| Observability | JSON-formatted unexpected-error logs containing only event and exception type; no metrics backend or correlation headers. | Makes failures explicit without expanding the deployment footprint or logging learner-sensitive data. | New monitoring stack or logging of learner-sensitive data. |
 
 ## 5. Core transaction sequences
 
@@ -297,3 +297,12 @@ derived from synchronized repository state; the implementation has no mutable
 counter that could lose increments. HTTP 429 behavior and async-queue saturation
 are not testable here because the approved design has no HTTP endpoint, rate
 limiter, or background queue.
+
+### Phase 8 operational boundary
+
+The CLI emits sanitized JSON logs for unexpected failures and exits cleanly on
+EOF, `quit`, or Ctrl-C. HTTP health/readiness probes, Prometheus/Micrometer
+metrics, `X-Correlation-Id`/MDC propagation, dependency-outage tests, and
+server/queue draining are not applicable: this implementation has no network
+server, database, cache, or asynchronous worker. See
+[docs/OPERATIONS.md](./docs/OPERATIONS.md) for the phase-by-phase disposition.

@@ -126,3 +126,18 @@ class TestCliCommandDispatchIntegration(unittest.TestCase):
             result = main(["--capacity", "1"])
 
         self.assertEqual(result, 0)
+
+    def test_cli_session_exits_cleanly_on_keyboard_interrupt(self) -> None:
+        output = StringIO()
+        errors = StringIO()
+
+        with (
+            patch("builtins.input", side_effect=KeyboardInterrupt),
+            redirect_stdout(output),
+            redirect_stderr(errors),
+        ):
+            result = main(["--capacity", "1"])
+
+        self.assertEqual(result, 130)
+        self.assertEqual(output.getvalue(), "")
+        self.assertEqual(errors.getvalue(), "")

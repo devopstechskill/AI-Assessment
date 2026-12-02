@@ -1,3 +1,4 @@
+import json
 import logging
 import sys
 from collections.abc import Callable
@@ -16,8 +17,13 @@ logger.addHandler(logging.NullHandler())
 def write_cli_error(exception: Exception, stream: TextIO | None = None) -> int:
     if not isinstance(exception, DomainError):
         logger.error(
-            "Unhandled course-registration error (%s)",
-            type(exception).__name__,
+            json.dumps(
+                {
+                    "event": "unhandled_error",
+                    "exception_type": type(exception).__name__,
+                },
+                separators=(",", ":"),
+            )
         )
     output = stream if stream is not None else sys.stderr
     output.write(error_response_for(exception).to_json())
