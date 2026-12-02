@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "course-registration-waitlist"
+version = "0.1.0"
+description = "Bounded single-offering course enrollment and FIFO waitlist service"
+readme = "Readme.md"
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+dev = [
+    "bandit[toml]>=1.7.10",
+    "coverage>=7.6",
+    "mypy>=1.11",
+    "pip-audit>=2.7",
+    "pre-commit>=4.0",
+    "ruff>=0.6",
+]
+
+[project.scripts]
+course-registration = "course_registration.bootstrap:main"
+
+[tool.setuptools.packages.find]
+include = ["course_registration*"]
+
+[tool.ruff]
+line-length = 88
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "UP"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+files = ["course_registration"]
+
+[tool.bandit]
+exclude_dirs = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["course_registration"]
+omit = ["tests/*"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true

@@ -1,0 +1,23 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint
+        entry: ruff check
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: Ruff format check
+        entry: ruff format --check
+        language: system
+        types: [python]
+      - id: mypy
+        name: Mypy strict type check
+        entry: mypy
+        language: system
+        pass_filenames: false
+      - id: bandit
+        name: Bandit security analysis
+        entry: bandit -c pyproject.toml -r course_registration
+        language: system
+        pass_filenames: false
