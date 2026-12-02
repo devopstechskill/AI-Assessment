@@ -1,77 +1,89 @@
-# Local Operations Runbook
+# Operations Runbook
 
-## Applicability
+## Runtime modes
 
-This runbook supports a local, synchronous CLI only. There is no HTTP service,
-health endpoint, database, cache, background queue, or production deployment.
-Do not treat these procedures as a production on-call runbook.
+- `course-registration --capacity N`: original in-memory CLI demonstration;
+  state disappears when the process exits.
+- `course-registration-api`: FastAPI service backed by configured PostgreSQL
+  and OIDC. Production requires an installed trusted prerequisite provider.
 
-## Start
+Do not direct real learner traffic to the API until the production gates in
+[PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md) are closed.
 
-From the repository root:
+## Start and stop the API
 
-```sh
-source .venv/bin/activate
-course-registration --version
-course-registration --help
-course-registration --capacity 2
-```
+1. Provide secrets through the deployment secret manager; set `APP_ENV`,
+   `DATABASE_URL`, `OFFERING_ID`, `OFFERING_CAPACITY`, and the three OIDC
+   settings.
+2. Install exactly one trusted prerequisite adapter entry point named
+   `production` in `course_registration.prerequisite_providers`.
+3. Apply the reviewed schema: `alembic upgrade head`.
+4. Start `course-registration-api` behind TLS ingress with externally enforced
+   rate limits and request-size limits.
+5. On shutdown, send the platform's graceful termination signal. Uvicorn is
+   configured to drain in-flight requests for up to 30 seconds; there are no
+   background queues.
 
-Capacity is required to start a stateful session. There are no application
-environment variables.
+The container image runs as a non-root user and has a `/health/live`
+healthcheck. It has not been built in this environment because Docker is not
+available.
 
-## Stop
-
-- Enter `quit` or `exit` to stop with status 0.
-- EOF stops the session with status 0.
-- Ctrl-C stops the CLI with status 130.
-- State is in memory only and is discarded on stop.
-
-There are no in-flight network requests or background tasks to drain. A
-repository transaction restores state if an exception interrupts a state
-transition.
-
-## Health diagnostics
-
-There are no liveness/readiness URLs. Use process-level checks:
+## Health and diagnostics
 
 ```sh
-course-registration --version
-python -m unittest discover -s tests/unit -t .
-python -m unittest discover -s tests/integration -t .
+curl -i http://127.0.0.1:8000/health/live
+curl -i http://127.0.0.1:8000/health/ready
+curl -i http://127.0.0.1:8000/metrics
 ```
 
-For an end-to-end CLI smoke journey, see the verified command in
-[SETUP.md](./SETUP.md). `curl` cannot diagnose this CLI because it exposes no
-HTTP endpoints.
+- **Liveness 200:** process is responding; this does not prove dependencies
+  work.
+- **Readiness 200:** PostgreSQL, OIDC configuration, and prerequisite adapter
+  report ready.
+- **Readiness 503:** do not route traffic to this instance. Check PostgreSQL
+  connectivity, migration state, OIDC configuration, then provider readiness.
+- **Metrics:** restrict to the monitoring network. The application exports
+  request counts and latency; it does not report gateway rate-limit counts or
+  cache/retry metrics.
 
-## Failure recovery
+Every response carries `X-Correlation-Id`. Valid caller IDs are adopted;
+invalid or missing values are replaced. Use the returned ID to correlate
+sanitized JSON application logs. Logs intentionally exclude learner IDs,
+tokens, SQL, and exception messages.
+
+## Failure response and recovery
 
 | Symptom | Action |
 |---|---|
-| Invalid command or learner ID | Read the JSON error code, correct the command, and retry. Validation errors do not mutate state. |
-| `PREREQUISITE_NOT_MET` | Confirm the learner's eligibility input; no enrollment or waitlist entry was created. |
-| `NOT_ENROLLED` on drop | Check the current process's active registrations; a failed drop does not open a seat. |
-| `WAITLISTED` outcome | Capacity is full; the learner is queued. A drop synchronously attempts FIFO promotion. |
-| `INTERNAL_ERROR` | The caller sees only a sanitized response. The log records a JSON event and exception type, not exception details. Preserve the command and environment information for local investigation; do not add learner PII or secrets to logs. |
-| Process stopped or crashed | Restarting starts with empty state. There is no restore procedure; do not use for durable learner records. |
-| Suspected database/cache outage | No database/cache dependency exists in this build. Check the owning host application only if this CLI has been integrated there. |
+| Database readiness failure | Check DB health, connection pool saturation, credentials, and migration status. Do not retry non-idempotent manual writes. API state transitions use transactions and surface failures. |
+| OIDC token failures / key service unavailable | Verify issuer, audience, HTTPS JWKS URL, signing-key rotation, and token expiry. A key-service outage returns 503; invalid tokens return 401. |
+| Prerequisite readiness failure | Check the installed adapter and its authoritative source. New enrollments fail closed. Do not manually mark learners eligible or bypass the provider. |
+| Drop returns `ELIGIBILITY_CHECK_UNAVAILABLE` | The drop committed, but no promotion was attempted safely; a seat remains open. Restore the provider, confirm `/health/ready` returns 200, then call `POST /v1/registrations/promote` with an admin-scoped token. New enrollments also process earlier waiters before taking a free seat. |
+| 500 response | Use the correlation ID. Application logs contain exception type but not sensitive details; collect protected diagnostics without adding tokens or learner data. |
+| Capacity mismatch at startup | Align `OFFERING_CAPACITY` with the persisted offering through an approved capacity-change procedure. Startup intentionally does not rewrite capacity. |
+| Migration failure | Stop rollout, retain the previous application, preserve database state, and follow the database owner's recovery plan. Do not run Alembic downgrade against live data without an approved backup/restore procedure. |
 
-## Verified execution record
+## CLI fallback
 
-Verified locally on 2026-12-02 with Python 3.14.7 on Darwin arm64:
+Run `course-registration --capacity 2`; enter `quit` or EOF to stop with status
+0. Ctrl-C exits with status 130. The CLI has no recovery after process exit
+because state is in memory only.
 
-- CLI enroll → list → waitlist → drop → promotion walkthrough: passed.
-- Unit tests: 46 passed. Integration tests: 14 passed.
-- `python3 -m compileall -q course_registration tests scripts`: passed.
-- Coverage: 96.0% statement/line, 85.1% branch.
-- Ruff, mypy, and Bandit: passed.
-- `pip-audit --skip-editable`: no known vulnerabilities in audited
-  dependencies in the recorded Phase 7 verification.
-- Local service-level 1,000-waiter baseline: enrollment p95 0.054 ms,
-  drop/promotion p95 1.151 ms, combined sequential throughput 1,808.4
-  operations/second. This is not a production SLO.
+## Verification record
 
-Gitleaks is configured in CI but was not run locally. Review its result before
-human sign-off. See [PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md);
-Gate G-9 is not signed off.
+Latest local verification after the production foundation changes:
+
+- 67 unit tests passed.
+- 31 integration tests discovered; 29 passed and 2 PostgreSQL concurrency
+  tests skipped locally because `TEST_DATABASE_URL` and a PostgreSQL service
+  were unavailable.
+- 96.4% statement/line and 86.6% branch coverage.
+- Ruff lint/format, mypy, `pip check`, Bandit, and pip-audit passed. pip-audit
+  skipped the editable project distribution and found no known dependency
+  vulnerabilities.
+- Alembic migration smoke test passed against a temporary SQLite database.
+- PostgreSQL row-lock concurrency and container build still require CI/a
+  container-capable host. Gitleaks must also be confirmed by a successful
+  remote workflow run.
+
+These are development checks, not production sign-off.

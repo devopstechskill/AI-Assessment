@@ -1,5 +1,11 @@
 # Course Registration: Single-Offering Waitlist Requirements
 
+> **Scope note:** This document preserves the original assessment contract. A
+> user-approved production-service extension was added later; its additional
+> API, PostgreSQL, OIDC, prerequisite-adapter, and operational requirements are
+> documented in [docs/PRODUCTION_EXTENSION.md](docs/PRODUCTION_EXTENSION.md).
+> The extension does not replace or rewrite the original assessment criteria.
+
 ## 1. Executive Summary & Problem Scope
 
 This document defines a bounded service slice for enrolling learners in, dropping

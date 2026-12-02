@@ -1,67 +1,143 @@
-# Local Setup and Run Guide
+# Setup and Run Guide
 
-## Prerequisites
+## Requirements
 
 - Python 3.12 or newer.
-- A shell and Git.
-- No database, cache, container runtime, API server, or external service.
+- PostgreSQL for production or PostgreSQL integration tests.
+- Docker is optional for building the container image; it is not required for
+  the CLI or SQLite-backed tests.
 
-## Local bring-up
+## Install
 
 From the repository root:
 
 ```sh
-python3 --version
 python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
-course-registration --help
+python -m pip check
 ```
 
-The package has no third-party runtime dependencies. The optional `dev` extra
-installs lint, type-check, coverage, and security tools.
+Runtime dependencies include FastAPI, SQLAlchemy, Alembic, Psycopg, PyJWT,
+Prometheus client, and Uvicorn. Development tools include Ruff, mypy, Bandit,
+coverage, pip-audit, and the Starlette-compatible API test client.
 
-## Environment variables
-
-There are no application-specific environment variables. Configure offering
-capacity with the `--capacity` command-line option. The store is process-local
-and is discarded when the CLI exits.
-
-## CLI walkthrough (verified)
-
-Run an isolated enrollment/drop/promotion journey by piping commands into the
-installed console script:
+## Run the original CLI
 
 ```sh
-printf 'enroll learner-001 eligible\nlist enrolled\nenroll learner-002 eligible\nlist waitlisted\ndrop learner-001\nlist enrolled\nquit\n' \
-  | course-registration --capacity 1
+course-registration --capacity 2
 ```
 
-The verified output includes these results (timestamps omitted):
+Use `enroll <learner-id> <eligible|ineligible>`, `drop <learner-id>`,
+`list [enrolled|waitlisted]`, `help`, or `quit`. This mode is intentionally
+process-local and remains useful for the original assessment.
 
-```text
-{"learner_id":"learner-001","outcome":"ENROLLED"}
-{"learner_id":"learner-002","outcome":"WAITLISTED"}
-{"learner_id":"learner-001","dropped":true,"promotion":"PROMOTED"}
+## Run the API locally
+
+Development mode defaults to SQLite and creates its tables at startup:
+
+```sh
+export APP_ENV=development
+export DATABASE_URL='sqlite+pysqlite:///./course-registration.db'
+export OFFERING_ID='local-offering'
+export OFFERING_CAPACITY='2'
+course-registration-api
 ```
 
-`list` currently returns the repository's first page of at most 50 records.
-There is no CLI pagination option.
+The local API starts with no identity or prerequisite provider configured.
+`GET /health/live` should return `200`; readiness should return `503`, and
+registration requests fail closed until an OIDC verifier and trusted prerequisite
+provider are configured. This default is deliberate: there is no fake local
+identity or client-supplied eligibility bypass.
 
-## HTTP and curl
+The trusted prerequisite adapter must be installed as one Python entry point
+named `production` in the `course_registration.prerequisite_providers` group.
+It must implement `is_eligible(learner_id)` and `check_ready()`. Eligibility
+checks run within the serialized drop/promotion transaction and therefore must
+be bounded and must not perform unbounded network waits.
 
-This project exposes **zero HTTP/gRPC endpoints**. There are no live endpoints
-to call with `curl`; curl walkthroughs, HTTP status codes, and endpoint health
-checks do not apply. The supported interface is the local CLI described in
-[API_CONTRACT.md](./API_CONTRACT.md).
+## Production environment variables
 
-## Test and verification commands
+| Variable | Required | Purpose |
+|---|---|---|
+| `APP_ENV` | Yes | Set to `production`; disables automatic schema creation and interactive API docs. |
+| `DATABASE_URL` | Yes | PostgreSQL URL using `postgresql+psycopg://...`. |
+| `OFFERING_ID` | Yes | Stable identifier for the single configured offering. |
+| `OFFERING_CAPACITY` | Yes | Positive integer; must match the persisted offering capacity. |
+| `OIDC_ISSUER` | Yes | Exact token issuer; HTTPS required. |
+| `OIDC_AUDIENCE` | Yes | Audience expected in access tokens. |
+| `OIDC_JWKS_URL` | Yes | Signing-key set URL; HTTPS required. |
+
+Use the deployment secret manager for database credentials and do not commit
+tokens, passwords, private keys, or production configuration. The API validates
+RS256 signatures and checks issuer, audience, expiry, and subject. Learners can
+only act on their own OIDC subject; admin listing requires
+`course-registration:admin`.
+
+Before starting in production, run reviewed migrations:
+
+```sh
+APP_ENV=production DATABASE_URL="$DATABASE_URL" alembic upgrade head
+course-registration-api
+```
+
+Do not run Alembic downgrade against live registration data as an application
+rollback strategy. Prefer a compatible application rollback and retain the
+forward schema; any destructive schema operation requires an approved backup
+and recovery plan.
+
+## Health and API walkthrough
+
+Start the API with the local development settings above, then:
+
+```sh
+curl -i http://127.0.0.1:8000/health/live
+curl -i http://127.0.0.1:8000/health/ready
+curl -i http://127.0.0.1:8000/metrics
+```
+
+Expected locally before providers are configured: liveness `200`, readiness
+`503`, and metrics `200`. The authenticated registration commands below require
+real tokens and a configured trusted provider; placeholders are not credentials:
+
+```sh
+curl -i -H 'Authorization: Bearer <OIDC_ACCESS_TOKEN>' \
+  -X POST http://127.0.0.1:8000/v1/registrations
+curl -i -H 'Authorization: Bearer <OIDC_ACCESS_TOKEN>' \
+  -X DELETE http://127.0.0.1:8000/v1/registrations/me
+curl -i -H 'Authorization: Bearer <ADMIN_OIDC_ACCESS_TOKEN>' \
+  'http://127.0.0.1:8000/v1/registrations?offset=0&limit=50'
+```
+
+Do not expose `/metrics` publicly. Put the API behind TLS ingress with
+deployment-level rate limiting and request-size limits. `/docs` and OpenAPI
+are disabled in production.
+
+## Tests and checks
 
 ```sh
 python -m compileall -q course_registration tests scripts
 python -m unittest discover -s tests/unit -t .
 python -m unittest discover -s tests/integration -t .
+ruff check .
+ruff format --check .
+mypy
+bandit -c pyproject.toml -r course_registration
+pip-audit --skip-editable
 ```
 
-See [TEST_STRATEGY.md](./TEST_STRATEGY.md) for requirement-to-test mapping,
-coverage evidence, performance measurements, and known gaps.
+Set `TEST_DATABASE_URL` to a disposable PostgreSQL database to run the
+multi-connection concurrency integration tests. CI provisions PostgreSQL for
+that test tier. Never point tests at a database containing real registrations.
+
+## Container
+
+Build the API image with:
+
+```sh
+docker build -t course-registration:local .
+```
+
+The image runs as a non-root user and has an HTTP liveness health check. Docker
+was not available in the implementation environment, so this build command
+still requires verification on a container-capable host.

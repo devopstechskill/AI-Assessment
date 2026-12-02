@@ -2,24 +2,39 @@
 
 ## Outcome
 
-The bounded course-waitlist service implements enrollment, dropping, duplicate
-handling, prerequisite checks, and FIFO promotion for one offering. It uses
-Python, a CLI boundary, and a lock-protected in-memory repository; no HTTP API,
-database, cache, or worker was introduced.
+The original bounded assessment remains available as a Python CLI with a
+lock-protected, process-local store. With explicit user approval, the
+repository also now contains a production-oriented FastAPI/PostgreSQL service
+foundation for one offering, including OIDC validation, a trusted
+prerequisite-provider boundary, Alembic migrations, and PostgreSQL transaction
+locking.
+
+This extension is **not ready for learner traffic**. No real identity provider,
+prerequisite adapter, hosting target, TLS ingress, secrets manager, database
+recovery policy, or availability SLO has been configured and verified.
 
 ## Evidence
 
-- 46 unit tests and 14 integration tests passed.
-- Statement/line coverage: 96.0%; branch coverage: 85.1%.
-- Python compilation, Ruff, mypy, and Bandit passed.
-- A local service-level benchmark with 1,000 ineligible waiters measured
-  enrollment p95 of 0.054 ms, drop/promotion p95 of 1.151 ms, and combined
-  sequential throughput of 1,808.4 operations/second.
-- The installed CLI enrollment, waitlist, drop, and promotion walkthrough was
-  verified. No HTTP endpoint or curl walkthrough exists.
+- 67 unit tests passed; 29 of 31 integration tests passed. Two PostgreSQL
+  concurrency tests were skipped locally because PostgreSQL was unavailable.
+- Statement/line coverage: 96.4%; branch coverage: 86.6%.
+- Ruff lint/format, mypy, `pip check`, Bandit, and pip-audit passed. pip-audit
+  skipped the editable project distribution and reported no known
+  vulnerabilities in scanned dependencies.
+- Alembic migration smoke test passed against temporary SQLite; PostgreSQL
+  migration execution remains unverified locally.
+- Live API smoke check: `/health/live` returned 200, `/metrics` returned 200,
+  and `/health/ready` returned the expected 503 with identity unconfigured and
+  no prerequisite adapter.
+- The existing in-memory CLI benchmark remains a local measurement only; it is
+  not an API/PostgreSQL load test or production SLO.
+- Gitleaks has not yet been observed passing after the full-history checkout
+  fix. Docker was unavailable, so the image was not built.
 
-Details and limitations are in [TEST_STRATEGY.md](./TEST_STRATEGY.md),
-[OPERATIONS.md](./OPERATIONS.md), and [ENGINEERING_REVIEW.md](./ENGINEERING_REVIEW.md).
+See [TEST_STRATEGY.md](./TEST_STRATEGY.md),
+[PRODUCTION_ARCHITECTURE.md](./PRODUCTION_ARCHITECTURE.md), and
+[PRODUCTION_READINESS.md](./PRODUCTION_READINESS.md) for evidence and
+limitations.
 
 ## Milestone M-12 and sign-off
 
@@ -28,8 +43,7 @@ phases and does not define an M-12 milestone. Therefore M-12 has no approved
 exit criteria or recorded reviewer. This summary records evidence for review;
 it does not assert an M-12 pass.
 
-**Gate G-9: NOT SIGNED OFF.** Production readiness requires human review and is
-blocked by the absence of durable storage, authentication/authorization,
-deployment controls, and verified target-branch secret-scan evidence. The
-current deliverable is an evaluation prototype, not a production registration
-service.
+**Gate G-9: NOT SIGNED OFF.** Production readiness requires real provider
+integrations, verified PostgreSQL and deployment controls, successful target
+CI/security results, and human review. The repository currently provides a
+service foundation, not a production deployment.

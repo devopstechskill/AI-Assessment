@@ -6,14 +6,23 @@ build-backend = "setuptools.build_meta"
 name = "course-registration-waitlist"
 version = "0.1.0"
 description = "Bounded single-offering course enrollment and FIFO waitlist service"
-readme = "Readme.md"
+readme = "README.md"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "alembic>=1.14,<2",
+    "fastapi>=0.115,<1",
+    "PyJWT[crypto]>=2.10,<3",
+    "psycopg[binary]>=3.2,<4",
+    "prometheus-client>=0.21,<1",
+    "SQLAlchemy>=2.0.36,<3",
+    "uvicorn>=0.34,<1",
+]
 
 [project.optional-dependencies]
 dev = [
     "bandit[toml]>=1.7.10",
     "coverage>=7.6",
+    "httpx2>=2,<3",
     "mypy>=1.11",
     "pip-audit>=2.7",
     "pre-commit>=4.0",
@@ -22,6 +31,7 @@ dev = [
 
 [project.scripts]
 course-registration = "course_registration.bootstrap:main"
+course-registration-api = "course_registration.api:main"
 
 [tool.setuptools.packages.find]
 include = ["course_registration*"]

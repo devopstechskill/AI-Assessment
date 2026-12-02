@@ -152,3 +152,25 @@ as fallback are provisional and must not be mistaken for deployed infrastructure
 - **Alternatives:** Introduce queueing, retry infrastructure, or high-availability
   components; rejected because no such dependency or availability target exists
   in the requirements.
+
+## AD-11: Add a provider-neutral production service baseline
+
+- **Status:** Accepted by the user on 2026-12-02
+- **Context:** The user explicitly expanded the request from the bounded
+  assessment CLI to a production-oriented service and asked for recommended
+  defaults. The original assessment requirements remain preserved as the
+  assessment contract.
+- **Decision:** Add a FastAPI service, PostgreSQL persistence with SQLAlchemy and
+  Alembic, generic OIDC JWT validation, and an injected prerequisite-provider
+  interface loaded from the `course_registration.prerequisite_providers`
+  `production` entry point. Production mode fails closed when required
+  configuration or providers are missing. Keep the CLI available as an
+  assessment/demo path.
+- **Consequences:** This is a scope expansion and adds runtime dependencies and
+  operational responsibilities. External identity, prerequisite data, hosting,
+  and recovery configuration remain deployment-specific and are not fabricated.
+  No production-readiness claim is made until those integrations and gates are
+  verified.
+- **Alternatives:** Keep only the CLI; rejected for the new production-service
+  request. Accept caller-supplied eligibility or disable auth by default;
+  rejected as unsafe for a production API.

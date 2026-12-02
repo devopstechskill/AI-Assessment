@@ -2,10 +2,41 @@
 
 **Review date:** 2026-12-02
 
-**Scope:** Python single-offering CLI, in-memory repository, validation and error
-handling. This review follows [requirements.md](../requirements.md) and
-[docs/DECISIONS.md](./DECISIONS.md); it does not authorize a network service or
-new infrastructure.
+## Scope amendment: production extension
+
+The original review below applies only to the CLI/in-memory assessment path. On
+2026-12-02 the user approved a separate FastAPI/PostgreSQL production-service
+extension. The new API and persistence code has focused automated tests and
+preliminary controls documented in
+[PRODUCTION_ARCHITECTURE.md](./PRODUCTION_ARCHITECTURE.md), but **has not
+received a complete independent security review and is not approved for real
+learner traffic**.
+
+Outstanding security gates for the extension:
+
+- Configure and verify the actual OIDC issuer, audience, JWKS endpoint, and
+  administrative scope mapping. Only mocked identity tests have run; no real
+  issuer integration has been verified.
+- Install and review the trusted prerequisite-provider adapter. The provider
+  executes inside the serialized enrollment/drop transaction and must have
+  bounded latency and safe data handling.
+- Enforce TLS, ingress rate limits, request-size limits, network-restricted
+  `/metrics`, secrets management, database access controls, backups, and
+  monitoring in the selected hosting environment.
+- Run PostgreSQL concurrency integration tests in CI. They were skipped locally
+  because this environment has no PostgreSQL service or Docker.
+- Build and inspect the container image; Docker is unavailable locally.
+- Re-run CI Gitleaks after the full-history checkout fix. The reported log was a
+  partial scan that failed to resolve the base commit; it is not a successful
+  secret scan. The workflow fix was pushed in commit `b582be4`, but the remote
+  workflow has not been re-run here.
+
+Do not treat the control table below as a security review of the production
+extension.
+
+**Original review scope:** Python single-offering CLI, in-memory repository,
+validation, and error handling. It followed the original
+[requirements.md](../requirements.md) and the pre-extension decisions.
 
 ## Executive summary
 

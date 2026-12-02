@@ -51,6 +51,9 @@ also maintained in [AI_USE_RECORD.md](./AI_USE_RECORD.md).
 | 36 | Requested Phase 8 probes, metrics, correlation IDs, graceful shutdown, and dependency outage test. | Asked whether to preserve the approved CLI architecture or expand it. |
 | 37 | Chose to preserve the CLI scope for Phase 8. | Added JSON error log messages, clean Ctrl-C exit, and `docs/OPERATIONS.md`; documented probes, HTTP metrics, correlation headers, outage tests, and server/queue draining as not applicable. |
 | 38 | Requested Phase 9 setup/test/AI/review/summary/readiness/runbook docs and a root README. | Created the seven requested `docs/` guides and the root README with the 18-document handoff index, FR scenario matrix, verified CLI walkthrough, and explicit N/A/pending statuses. No HTTP endpoints or migrations are invented, and M-12/G-9 sign-off is not claimed without its required human review. |
+| 39 | Asked to improve production readiness and authorized expanding beyond the original assignment scope. | Separated the production-service extension from the original assessment and documented its boundaries, assumptions, and remaining external dependencies. |
+| 40 | Approved provider-neutral production defaults: FastAPI/PostgreSQL, OIDC JWT, and a fail-closed prerequisite-provider interface. | Added API/auth/config/provider ports, SQLAlchemy persistence, Alembic migration, container files, focused tests, and architecture/operations documentation. Reviewed a queue-fairness edge case and changed new enrollment to process earlier waiters before using open capacity. |
+| 41 | Shared a failing Gitleaks workflow log, asked whether the issue was fixed, then requested commit and push. | Diagnosed the shallow checkout as the cause; changed the security job to fetch full history and pushed commit `b582be4`. A successful remote Gitleaks rerun has not been observed, so the scan is not reported as passing. |
 
 ## Engineering prompt dispositions
 
@@ -63,6 +66,8 @@ also maintained in [AI_USE_RECORD.md](./AI_USE_RECORD.md).
 | Phase 7 concurrent mutable-counter, HTTP burst, and queue tests. | **Edited:** Assert repository-derived counts and records under concurrent/burst in-memory enrollment; no mutable counter or HTTP/queue added. | `tests/integration/test_phase7.py`, `architecture.md` |
 | Phase 8 full observability and server lifecycle. | **Human amendment:** User chose the preserve-scope option. Implemented JSON error log messages and CLI Ctrl-C handling; server-specific parts were documented as N/A. | `course_registration/cli_errors.py`, `course_registration/cli.py`, `docs/OPERATIONS.md` |
 | Phase 9 live curl walkthroughs, migration strategy, and G-9/M-12 sign-off. | **Edited for factual accuracy:** Setup gives a verified CLI walkthrough; readiness marks absent endpoints/migrations N/A and human sign-off pending. | `SETUP.md`, `PRODUCTION_READINESS.md`, `RUNBOOK.md`, `engineering-summary.md` |
+| Production service defaults. | **Accepted with explicit scope expansion:** Implemented the provider-neutral FastAPI/PostgreSQL/OIDC/prerequisite-provider foundation. **Edited:** Readiness is still blocked on real integrations, deployment controls, PostgreSQL CI evidence, and human review. | `PRODUCTION_EXTENSION.md`, `PRODUCTION_ARCHITECTURE.md`, `PRODUCTION_READINESS.md`, API/repository/provider modules and tests |
+| Gitleaks failure from unavailable base revision. | **Accepted:** Fetch full Git history in the security job. **Not claimed as resolved end-to-end:** The remote scan must still be rerun and observed passing. | `.github/workflows/ci.yml`, commit `b582be4` |
 
 ## Verification trail
 

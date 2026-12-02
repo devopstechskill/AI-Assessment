@@ -1,11 +1,16 @@
 # Course Registration Waitlist
 
-Bounded Python CLI for enrollment, dropping, and FIFO waitlist promotion for
-one course offering. State is in-memory and lost when the process exits.
-This project is an evaluation prototype, not a durable or remotely accessible
-production registration service.
+Single-offering enrollment, drop, and FIFO waitlist promotion. The project
+retains the original Python CLI assessment and now also contains a
+production-oriented FastAPI/PostgreSQL service foundation, added with explicit
+user approval.
 
-## Quickstart
+**The production service is not ready for learner traffic yet.** The real OIDC
+issuer, trusted prerequisite adapter, deployment target, TLS ingress, secrets
+management, and recovery policy have not been supplied. Until configured and
+reviewed, production readiness must remain pending.
+
+## CLI assessment quickstart
 
 Requires Python 3.12 or newer:
 
@@ -16,47 +21,54 @@ python -m pip install -e ".[dev]"
 course-registration --capacity 2
 ```
 
-Commands:
+Commands: `enroll <learner-id> <eligible|ineligible>`, `drop <learner-id>`,
+`list [enrolled|waitlisted]`, `help`, and `quit`. CLI state is process-local and
+disappears on exit. This preserves the original assessment behavior.
 
-```text
-enroll <learner-id> <eligible|ineligible>
-drop <learner-id>
-list [enrolled|waitlisted]
-help
-quit
+## API service foundation
+
+Install the package and configure PostgreSQL, OIDC, and a trusted prerequisite
+provider before production use. Production requires `DATABASE_URL`,
+`OFFERING_CAPACITY`, `OFFERING_ID`, `OIDC_ISSUER`, `OIDC_AUDIENCE`, and
+`OIDC_JWKS_URL`; OIDC URLs must use HTTPS. The prerequisite adapter is installed
+as the `production` entry point in the
+`course_registration.prerequisite_providers` group. Without it, readiness stays
+false and enrollments fail closed.
+
+```sh
+export APP_ENV=production
+export DATABASE_URL='postgresql+psycopg://<user>@<host>/<database>'
+export OFFERING_ID='<offering-id>'
+export OFFERING_CAPACITY='<positive-integer>'
+export OIDC_ISSUER='https://<issuer>/'
+export OIDC_AUDIENCE='<api-audience>'
+export OIDC_JWKS_URL='https://<issuer>/.well-known/jwks.json'
+.venv/bin/alembic upgrade head
+course-registration-api
 ```
 
-There are no application-specific environment variables. There is no HTTP or
-gRPC API, so there are no endpoints or curl examples. The contract is
-CLI/service-level; see [API_CONTRACT.md](./docs/API_CONTRACT.md).
+Do not put real credentials in shell history or commit them; use the deployment
+platform's secret manager. The service must sit behind TLS ingress and
+deployment-owned rate and request-size limits. `/metrics` must be restricted to
+the monitoring network.
 
-### Service operation summary
+## HTTP API summary
 
-| Operation | Result |
-|---|---|
-| `enroll(learner_id, eligible)` | `ENROLLED`, `WAITLISTED`, or the learner's existing active state. |
-| `drop(learner_id)` | Drop result plus `PROMOTED` or `NO_ELIGIBLE_WAITER`. |
-| `list([state])` | First page of up to 50 registrations, optionally filtered by state. |
-
-Expected failures use stable codes such as `VALIDATION_FAILED`,
-`PREREQUISITE_NOT_MET`, and `NOT_ENROLLED`; unexpected failures return a
-sanitized `INTERNAL_ERROR`.
-
-## Scenario coverage
-
-| Requirement | Covered scenario | Test classes |
+| Method and path | Access | Behavior |
 |---|---|---|
-| FR-1 | Eligible learner enrolls with an open seat. | [TestEnrollmentService](./tests/unit/test_services.py), [TestCoreJourneyIntegration](./tests/integration/test_core_journey.py) |
-| FR-2 | Eligible learner joins a full offering's FIFO waitlist. | [TestEnrollmentService](./tests/unit/test_services.py), [TestInMemoryOfferingRepository](./tests/unit/test_repository.py) |
-| FR-3 | Duplicate active requests do not create or reorder records. | [TestEnrollmentService](./tests/unit/test_services.py), [ConcurrencyIT](./tests/integration/test_phase7.py) |
-| FR-4 | Prerequisite failure; skip and retain ineligible waiter. | [TestEnrollmentService](./tests/unit/test_services.py), [TestDropPromotionService](./tests/unit/test_services.py) |
-| FR-5 | Drop a current enrollment and open a seat. | [TestDropPromotionService](./tests/unit/test_services.py), [TestCoreJourneyIntegration](./tests/integration/test_core_journey.py) |
-| FR-6 | Promote the earliest eligible waiter in FIFO order. | [TestDropPromotionService](./tests/unit/test_services.py), [TestCoreJourneyIntegration](./tests/integration/test_core_journey.py) |
-| FR-7 | Invalid identifiers and repeated/invalid drops preserve state. | [TestLearnerIdValidation](./tests/unit/test_models.py), [TestDropPromotionService](./tests/unit/test_services.py), [TestCliCommandDispatchIntegration](./tests/integration/test_cli.py) |
-| FR-8 | Capacity, uniqueness, rollback, and concurrency invariants. | [TestInMemoryOfferingRepository](./tests/unit/test_repository.py), [ConcurrencyIT](./tests/integration/test_phase7.py), [BurstBehaviourIT](./tests/integration/test_phase7.py) |
-| FR-9 | Stable outcomes and sanitized error codes. | [TestEnrollmentService](./tests/unit/test_services.py), [TestDomainErrorCatalogue](./tests/unit/test_errors.py), [TestCliErrorHandler](./tests/unit/test_errors.py) |
+| `GET /health/live` | Unauthenticated | Process liveness only. |
+| `GET /health/ready` | Unauthenticated | Readiness for database, identity configuration, and prerequisite adapter. |
+| `GET /metrics` | Network-restricted | Prometheus-compatible request counters and latency histogram. |
+| `POST /v1/registrations` | OIDC learner token | Enrolls the token subject or joins the waitlist; eligibility is checked by the trusted adapter. |
+| `DELETE /v1/registrations/me` | OIDC learner token | Drops only the token subject's enrollment and attempts FIFO promotion. |
+| `POST /v1/registrations/promote` | `course-registration:admin` scope | Retries promotion into any open seats after prerequisite recovery. |
+| `GET /v1/registrations` | `course-registration:admin` scope | Lists a bounded, paginated view of registrations. |
 
-## Test and quality commands
+See [docs/API_CONTRACT.md](./docs/API_CONTRACT.md) for request/response and error
+semantics, and [docs/PRODUCTION_ARCHITECTURE.md](./docs/PRODUCTION_ARCHITECTURE.md)
+for transaction and security boundaries.
+
+## Verification
 
 ```sh
 python -m compileall -q course_registration tests scripts
@@ -67,37 +79,37 @@ ruff format --check .
 mypy
 ```
 
-The verified local baseline, known limitations, and scan evidence are summarized
-in [TEST_STRATEGY.md](./docs/TEST_STRATEGY.md).
+The local PostgreSQL concurrency tests run when `TEST_DATABASE_URL` is set; CI
+provides a PostgreSQL service for that integration tier. SQLite-backed tests
+cover API behavior and local repository semantics, not PostgreSQL row-lock
+behavior.
+
+## Requirement and scenario coverage
+
+The original functional requirements FR-1 through FR-9 are preserved in
+[requirements.md](./requirements.md). Their original CLI-level mapping is in
+[docs/TEST_STRATEGY.md](./docs/TEST_STRATEGY.md); the production extension adds
+API authentication, persistence, readiness, and outage cases.
 
 ## Documentation index
 
-This README and the 17 linked core documents form the 18-document handoff:
-
-1. [Requirements](./requirements.md)
-2. [Architecture](./architecture.md)
-3. [API/CLI contract](./docs/API_CONTRACT.md)
-4. [Local setup](./docs/SETUP.md)
-5. [Test strategy](./docs/TEST_STRATEGY.md)
-6. [Assumptions](./docs/ASSUMPTIONS.md)
-7. [Architecture decisions](./docs/DECISIONS.md)
-8. [Risks and tradeoffs](./docs/RISKS_AND_TRADEOFFS.md)
-9. [Security review](./docs/SECURITY_REVIEW.md)
-10. [Operational lifecycle](./docs/OPERATIONS.md)
-11. [Runbook](./docs/RUNBOOK.md)
-12. [Production readiness](./docs/PRODUCTION_READINESS.md)
-13. [Engineering review](./docs/ENGINEERING_REVIEW.md)
-14. [Executive engineering summary](./docs/engineering-summary.md)
-15. [AI prompt traceability](./docs/AI_PROMPTS.md)
-16. [AI use record](./docs/AI_USE_RECORD.md)
-17. [Contributing guide](./CONTRIBUTING.md)
-
-Supplementary repository files: [AGENTS.md](./AGENTS.md) and
-[implementation-plan.md](./implementation-plan.md).
-
-## Review status
-
-The implementation passed its automated checks. **M-12 is not defined in the
-current plan, and Gate G-9 has not been signed off.** See
-[PRODUCTION_READINESS.md](./docs/PRODUCTION_READINESS.md); no production
-readiness claim is made.
+- [Original requirements](./requirements.md)
+- [Original assessment architecture](./architecture.md)
+- [Production extension scope](./docs/PRODUCTION_EXTENSION.md)
+- [Production architecture](./docs/PRODUCTION_ARCHITECTURE.md)
+- [Implementation plan](./implementation-plan.md)
+- [API contract](./docs/API_CONTRACT.md)
+- [Local setup](./docs/SETUP.md)
+- [Test strategy](./docs/TEST_STRATEGY.md)
+- [Architecture decisions](./docs/DECISIONS.md)
+- [Assumptions](./docs/ASSUMPTIONS.md)
+- [Risks and tradeoffs](./docs/RISKS_AND_TRADEOFFS.md)
+- [Security review](./docs/SECURITY_REVIEW.md)
+- [Operational lifecycle](./docs/OPERATIONS.md)
+- [Runbook](./docs/RUNBOOK.md)
+- [Production readiness](./docs/PRODUCTION_READINESS.md)
+- [Engineering review](./docs/ENGINEERING_REVIEW.md)
+- [AI prompt traceability](./docs/AI_PROMPTS.md)
+- [AI use record](./docs/AI_USE_RECORD.md)
+- [Contributing guide](./CONTRIBUTING.md)
+- [Repository agent guidance](./AGENTS.md)
