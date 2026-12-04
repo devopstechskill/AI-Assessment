@@ -75,8 +75,8 @@ jobs:
             echo "❌ ERROR: You need a JIRA ticket in your pull request title"
             echo "================================================================================"
             echo "Expected ticket prefix pattern:"
-            echo "RBENT, IMP, DS, AN, MSG, REP, ST, EIT, RT, DE, BL, SRC, ACT, CORE, RQ, SOCENG, IE followed by -<number>"
-            echo "Example: '[REP-12345] fix: resolve review collector timeout'"
+            echo "ABS, IMP followed by -<number>"
+            echo "Example: '[ABS-12345] fix: resolve review collector timeout'"
             echo "================================================================================"
             exit 1
           fi
