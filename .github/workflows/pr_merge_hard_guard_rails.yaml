@@ -1,0 +1,274 @@
+name: "Verify PR Commits on Master"
+
+on:
+  pull_request:
+    branches:
+      - 'release*'
+      - 'release_*'
+    types: [opened, synchronize, reopened, edited]
+
+jobs:
+  check-commits-on-master:
+    name: "Verify Master Commits Check"
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: read
+      pull-requests: read
+
+    steps:
+      - name: Checkout PR Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Fetch Master Branch
+        run: |
+          echo "Fetching latest master branch from origin..."
+          git fetch origin master:refs/remotes/origin/master
+
+      - name: Check 1 & 2 - Validate Jira Ticket in Release PR and Master
+        id: ticket_check
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+
+          PR_TITLE="${{ github.event.pull_request.title }}"
+          PR_BRANCH="${{ github.event.pull_request.head.ref }}"
+          PR_BASE="${{ github.event.pull_request.base.sha }}"
+          PR_HEAD="${{ github.event.pull_request.head.sha }}"
+
+          echo "================================================================================"
+          echo "🔍 [CHECK 1] Identifying Jira Ticket in Release PR..."
+          echo "PR Title:  $PR_TITLE"
+          echo "PR Branch: $PR_BRANCH"
+          echo "================================================================================"
+
+          TICKET_REGEX="(RBENT-[0-9]{1,5}|IMP-[0-9]{1,5}|DS-[0-9]{1,5}|AN-[0-9]{1,5}|MSG-[0-9]{1,5}|REP-[0-9]{1,5}|ST-[0-9]{1,5}|EIT-[0-9]{1,5}|RT-[0-9]{1,5}|DE-[0-9]{1,5}|BL-[0-9]{1,5}|SRC-[0-9]{1,5}|ACT-[0-9]{1,5}|CORE-[0-9]{1,5}|RQ-[0-9]{1,5}|SOCENG-[0-9]{1,5}|IE-[0-9]{1,5})"
+
+          FOUND_TICKET=""
+
+          # 1. Check PR Title (Primary)
+          if [[ "$PR_TITLE" =~ $TICKET_REGEX ]]; then
+            FOUND_TICKET="${BASH_REMATCH}"
+            echo "✔ Found ticket in PR Title: $FOUND_TICKET"
+          # 2. Check PR Source Branch (Fallback)
+          elif [[ "$PR_BRANCH" =~ $TICKET_REGEX ]]; then
+            FOUND_TICKET="${BASH_REMATCH}"
+            echo "✔ Found ticket in PR Branch name: $FOUND_TICKET"
+          # 3. Check Commit Messages in this PR (Fallback)
+          else
+            for COMMIT in $(git rev-list --no-merges ${PR_BASE}..${PR_HEAD}); do
+              SUBJECT=$(git log -1 --format="%s" "$COMMIT")
+              if [[ "$SUBJECT" =~ $TICKET_REGEX ]]; then
+                FOUND_TICKET="${BASH_REMATCH}"
+                echo "✔ Found ticket in commit message ($COMMIT): $FOUND_TICKET"
+                break
+              fi
+            done
+          fi
+
+          if [ -z "$FOUND_TICKET" ]; then
+            echo ""
+            echo "================================================================================"
+            echo "❌ ERROR: You need a JIRA ticket in your pull request title"
+            echo "================================================================================"
+            echo "Expected ticket prefix pattern:"
+            echo "RBENT, IMP, DS, AN, MSG, REP, ST, EIT, RT, DE, BL, SRC, ACT, CORE, RQ, SOCENG, IE followed by -<number>"
+            echo "Example: '[REP-12345] fix: resolve review collector timeout'"
+            echo "================================================================================"
+            exit 1
+          fi
+
+          echo ""
+          echo "================================================================================"
+          echo "🔍 [CHECK 2] Verifying ticket '$FOUND_TICKET' on master branch (Commits & PRs)..."
+          echo "================================================================================"
+
+          TICKET_ON_MASTER=false
+
+          # 2a. Check git log on origin/master
+          MASTER_COMMITS=$(git log origin/master --grep="$FOUND_TICKET" --format="%h - %s" -n 5 || true)
+          if [ -n "$MASTER_COMMITS" ]; then
+            echo "✔ Verified! Found matching commit(s) on origin/master referencing '$FOUND_TICKET':"
+            echo "$MASTER_COMMITS"
+            TICKET_ON_MASTER=true
+          else
+            echo "ℹ Ticket '$FOUND_TICKET' not found in raw commit messages on origin/master. Checking merged Pull Requests..."
+          fi
+
+          # 2b. Check merged PRs targeting master via GitHub CLI
+          if [ "$TICKET_ON_MASTER" = false ]; then
+            MERGED_MASTER_PRS=$(gh pr list --base master --state merged --search "$FOUND_TICKET" --json number,title,mergedAt --jq '.[] | "#\(.number): \(.title) (Merged: \(.mergedAt))"' 2>/dev/null || true)
+            if [ -n "$MERGED_MASTER_PRS" ]; then
+              echo "✔ Verified! Found merged Pull Request(s) targeting 'master' referencing '$FOUND_TICKET':"
+              echo "$MERGED_MASTER_PRS"
+              TICKET_ON_MASTER=true
+            fi
+          fi
+
+          if [ "$TICKET_ON_MASTER" = false ]; then
+            echo ""
+            echo "================================================================================"
+            echo "❌ ERROR: Ticket '$FOUND_TICKET' was NOT found in any commit or merged PR on 'master'!"
+            echo "================================================================================"
+            echo "Policy Requirement:"
+            echo "Before bringing fixes into release branches, ticket '$FOUND_TICKET' must first"
+            echo "be committed and merged into the 'master' branch."
+            echo ""
+            echo "Action Required:"
+            echo "1. Raise a PR for '$FOUND_TICKET' targeting 'master'."
+            echo "2. Once merged to 'master', re-trigger this check."
+            echo "================================================================================"
+            exit 1
+          fi
+
+          echo "✔ Ticket validation check passed successfully."
+
+      - name: Check 3 & 4 - Validate All Commits & Cumulative Code on Master
+        id: commit_check
+        run: |
+          set -e
+
+          PR_BASE="${{ github.event.pull_request.base.sha }}"
+          PR_HEAD="${{ github.event.pull_request.head.sha }}"
+          TARGET_BRANCH="${{ github.event.pull_request.base.ref }}"
+
+          echo "================================================================================"
+          echo "🔍 [CHECK 3] Validating all individual commits against origin/master..."
+          echo "Target Release Branch: ${TARGET_BRANCH}"
+          echo "PR Base SHA:          ${PR_BASE}"
+          echo "PR Head SHA:          ${PR_HEAD}"
+          echo "================================================================================"
+
+          # Extract all commit SHAs in chronological order
+          COMMITS=$(git rev-list --reverse --no-merges ${PR_BASE}..${PR_HEAD})
+
+          if [ -z "$COMMITS" ]; then
+            echo "No commits found between ${PR_BASE} and ${PR_HEAD}."
+            exit 0
+          fi
+
+          TOTAL_COUNT=$(echo "$COMMITS" | wc -w)
+          echo "Found $TOTAL_COUNT commit(s) in this release PR to verify."
+          echo "--------------------------------------------------------------------------------"
+
+          # Setup isolated temporary worktree pointing directly to origin/master
+          MASTER_WT="/tmp/master-worktree-$(date +%s)"
+          rm -rf "$MASTER_WT"
+          git worktree add "$MASTER_WT" origin/master
+
+          cleanup() {
+            rm -rf "$MASTER_WT"
+            git worktree prune >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+
+          MISSING_COMMITS=()
+          VERIFIED_COMMITS=()
+
+          # Loop through EVERY commit in the PR
+          for COMMIT in $COMMITS; do
+            COMMIT_SUBJECT=$(git log -1 --format="%s" "$COMMIT")
+            COMMIT_PARENT=$(git rev-parse "${COMMIT}^" 2>/dev/null || echo "")
+
+            echo "Evaluating commit ${COMMIT:0:8}: '$COMMIT_SUBJECT'..."
+
+            # 1. Exact Ancestor SHA match
+            if git merge-base --is-ancestor "$COMMIT" origin/master 2>/dev/null; then
+              echo "  ✔ [EXACT SHA MATCH] Commit ${COMMIT:0:8} exists in master history."
+              VERIFIED_COMMITS+=("${COMMIT:0:8}")
+              continue
+            fi
+
+            # 2. Scoped git cherry (single commit limit)
+            if [ -n "$COMMIT_PARENT" ]; then
+              CHERRY_LINE=$(git cherry origin/master "$COMMIT" "$COMMIT_PARENT" 2>/dev/null || true)
+              CHERRY_FLAG=$(echo "$CHERRY_LINE" | awk '{print $1}')
+              if [ "$CHERRY_FLAG" = "-" ]; then
+                echo "  ✔ [CHERRY MATCH] Diff for ${COMMIT:0:8} was cherry-picked/applied to master."
+                VERIFIED_COMMITS+=("${COMMIT:0:8}")
+                continue
+              fi
+            fi
+
+            # 3. Exact Subject Match on master (handles squash merges)
+            ESCAPED_SUBJECT=$(echo "$COMMIT_SUBJECT" | sed 's/[][\/.^$*]/\\&/g')
+            MASTER_MATCH_SHA=$(git log -n 100 --format="%h" --grep="^${ESCAPED_SUBJECT}" origin/master 2>/dev/null | head -n 1 || true)
+            if [ -n "$MASTER_MATCH_SHA" ]; then
+              echo "  ✔ [SUBJECT MATCH] Found equivalent commit on master ($MASTER_MATCH_SHA)."
+              VERIFIED_COMMITS+=("${COMMIT:0:8}")
+              continue
+            fi
+
+            # 4. Patch-ID Match
+            PR_PATCH_ID=$(git show "$COMMIT" 2>/dev/null | git patch-id --stable 2>/dev/null | awk '{print $1}' || true)
+            if [ -n "$PR_PATCH_ID" ]; then
+              if git log -n 100 -p origin/master 2>/dev/null | git patch-id --stable 2>/dev/null | grep -q "^${PR_PATCH_ID}"; then
+                echo "  ✔ [PATCH-ID MATCH] Patch hash for ${COMMIT:0:8} matches master history."
+                VERIFIED_COMMITS+=("${COMMIT:0:8}")
+                continue
+              fi
+            fi
+
+            # 5. Direct Reverse Patch Check on clean master worktree files
+            PATCH_FILE=$(mktemp)
+            git show "$COMMIT" > "$PATCH_FILE"
+            if (cd "$MASTER_WT" && git apply --check --reverse "$PATCH_FILE" >/dev/null 2>&1); then
+              echo "  ✔ [CODE MATCH] Code in ${COMMIT:0:8} already exists in master files."
+              rm -f "$PATCH_FILE"
+              VERIFIED_COMMITS+=("${COMMIT:0:8}")
+              continue
+            fi
+            rm -f "$PATCH_FILE"
+
+            # If all checks failed, flag commit as missing
+            echo "  ✖ [NOT FOUND ON MASTER] Commit ${COMMIT:0:8} is not yet on master."
+            MISSING_COMMITS+=("${COMMIT:0:8}: ${COMMIT_SUBJECT}")
+          done
+
+          echo "--------------------------------------------------------------------------------"
+          echo "Commit Verification Summary:"
+          echo "Total Commits in PR: $TOTAL_COUNT"
+          echo "Verified on Master:  ${#VERIFIED_COMMITS[@]}"
+          echo "Missing from Master: ${#MISSING_COMMITS[@]}"
+          echo "--------------------------------------------------------------------------------"
+
+          # [CHECK 4] Overall PR Code Cumulative Check
+          # If individual commits differed (e.g. 3 release commits merged into master via 5 commits),
+          # verify whether 100% of the PR's net diff already exists on master.
+          if [ ${#MISSING_COMMITS[@]} -ne 0 ]; then
+            echo ""
+            echo "================================================================================"
+            echo "🔍 [CHECK 4] Testing Overall PR Cumulative Code Diff against master..."
+            echo "================================================================================"
+
+            CUMULATIVE_PATCH=$(mktemp)
+            git diff ${PR_BASE}..${PR_HEAD} > "$CUMULATIVE_PATCH"
+
+            if [ -s "$CUMULATIVE_PATCH" ] && (cd "$MASTER_WT" && git apply --check --reverse "$CUMULATIVE_PATCH" >/dev/null 2>&1); then
+              echo "✔ [CUMULATIVE DIFF MATCH] All net code changes in this PR are already present on 'master'!"
+              echo "The commit structure differed, but 100% of the PR code exists on master."
+              rm -f "$CUMULATIVE_PATCH"
+              exit 0
+            fi
+            rm -f "$CUMULATIVE_PATCH"
+
+            echo ""
+            echo "================================================================================"
+            echo "❌ ERROR: PR cannot be merged into ${TARGET_BRANCH}!"
+            echo "The following ${#MISSING_COMMITS[@]} of $TOTAL_COUNT commit(s) are NOT present on 'master':"
+            echo "================================================================================"
+            for MISSING in "${MISSING_COMMITS[@]}"; do
+              echo " ✖ $MISSING"
+            done
+            echo "================================================================================"
+            echo "Policy Requirement:"
+            echo "All changes intended for release branches must first be merged to 'master'."
+            echo "Please ensure the above missing commits are merged to 'master' before proceeding."
+            echo "================================================================================"
+            exit 1
+          fi
+
+          echo "✔ All PR commits and code changes verified on master. Check PASSED."
