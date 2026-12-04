@@ -1,4 +1,4 @@
-name: "Verify PR Commits on Master"
+name: "Verify PR Commits on Master Branch"
 
 on:
   pull_request:
