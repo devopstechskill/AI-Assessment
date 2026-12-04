@@ -3,7 +3,7 @@
 Single-offering enrollment, drop, and FIFO waitlist promotion. The project
 retains the original Python CLI assessment and now also contains a
 production-oriented FastAPI/PostgreSQL service foundation, added with explicit
-user approval.
+user approval..
 
 **The production service is not ready for learner traffic yet.** The real OIDC
 issuer, trusted prerequisite adapter, deployment target, TLS ingress, secrets
