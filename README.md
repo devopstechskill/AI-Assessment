@@ -8,7 +8,7 @@ user approval..
 **The production service is not ready for learner traffic yet.** The real OIDC
 issuer, trusted prerequisite adapter, deployment target, TLS ingress, secrets
 management, and recovery policy have not been supplied. Until configured and
-reviewed, production readiness must remain pending.
+reviewed, production readiness must remain pending..
 
 ## CLI assessment quickstart
 
